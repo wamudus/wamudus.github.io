@@ -11,6 +11,10 @@ theme = 'PaperMod'
 [outputs]
   home = ["HTML", "RSS", "JSON"]
 
+# 首页每页文章数（Hugo 0.128+ 的写法，旧的 paginate 已废弃）
+[pagination]
+  pagerSize = 6
+
 [params]
   description = '记录本地推理平台、K8s 排障与 homelab 折腾'
   # 显示文章目录（TOC）

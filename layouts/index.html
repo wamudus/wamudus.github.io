@@ -108,7 +108,9 @@
   </header>
 
   <ul class="post-list">
-    {{ range where .Site.RegularPages "Section" "posts" }}
+    {{ $posts := where .Site.RegularPages "Section" "posts" }}
+    {{ $paginator := .Paginate $posts }}
+    {{ range $paginator.Pages }}
     <li class="post-item">
       <div class="post-row">
         <a class="post-title" href="{{ .RelPermalink }}">{{ .Title }}</a>
@@ -120,6 +122,18 @@
     </li>
     {{ end }}
   </ul>
+
+  {{ if gt $paginator.TotalPages 1 }}
+  <nav class="pagination">
+    {{ if $paginator.HasPrev }}
+    <a class="prev" href="{{ $paginator.Prev.URL | absURL }}">« 上一页</a>
+    {{ end }}
+    <span>{{ $paginator.PageNumber }} / {{ $paginator.TotalPages }}</span>
+    {{ if $paginator.HasNext }}
+    <a class="next" href="{{ $paginator.Next.URL | absURL }}">下一页 »</a>
+    {{ end }}
+  </nav>
+  {{ end }}
 
   <div class="home-foot">
     <a href="{{ "/archives/" | relURL }}">全部文章 →</a>
