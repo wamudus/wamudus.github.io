@@ -4,16 +4,25 @@ date: 2026-11-30T08:50:00+08:00
 draft: false
 categories: ["推理平台", "实验记录"]
 tags: ["vllm", "pipeline-parallel", "gpu", "moe", "troubleshooting"]
+series: ["单节点离线推理平台"]
 description: "为了用上第三张卡上 PP3，换了五种 mamba 缓存与 CUDA Graph 组合，全部以引擎崩溃收场。记录每一次的边界和死法，以及为什么 TP+PP 也是死路。"
 ---
+
+> 系列「单节点离线推理平台」之二。上一篇：[架构与容量核算](/posts/llm-serving-stack-capacity/)。
+
+## 结论先行
+
+1. **TP3 在结构上不可能**：模型 `num_key_value_heads = 2`，TP 必须整除 KV head 数，2÷3 不成立。
+2. **PP3 在 vLLM 0.31.0 上系统性损坏**：五种 mamba 缓存 / CUDA Graph 组合全部以引擎崩溃收场，是引擎 bug，不是配置问题。
+3. **生产答案是 TP2**，第三张卡跑检索管线。第四张卡到位后上 TP4，不要 TP+PP。
+
+下面是把这三条结论试出来的完整过程。
 
 ## 起因：第三张卡的用途
 
 三张 16G 卡，模型 35B。直觉上「三张一起上」应该比「两张」强，至少 KV 池能大 50%。
 
-现实是这条路从一开始就被模型结构堵死了。
-
-### TP3 为什么不可能
+但 TP3 这条路从一开始就被模型结构堵死了：
 
 ```text
 Qwen3.6-35B-A3B 的 num_key_value_heads = 2
@@ -21,9 +30,7 @@ vLLM 要求 tensor parallel size 必须整除 KV head 数
 2 ÷ 3 不是整数 → TP3 直接报错，起不来
 ```
 
-能整除的只有 **TP2**（2÷2）和 **TP4**（等第四张卡）。三张卡想吃满，只剩 **PP3（pipeline parallel）** 一条路——PP 切的是层，不切 KV head。
-
-PP 绕开了 KV head 数量的限制，但引入了另一类问题。
+能整除的只有 **TP2**（2÷2）和 **TP4**（等第四张卡）。三张卡想吃满，只剩 **PP3（pipeline parallel）** 一条路——PP 切的是层，不切 KV head。PP 绕开了 KV head 数量的限制，但引入了另一类问题，后面会看到。
 
 ## 阶段一：PP3 能跑，而且容量翻倍
 
@@ -43,7 +50,7 @@ PP 绕开了 KV head 数量的限制，但引入了另一类问题。
 
 一句话总结：**PP3 用 56% 的 decode 速度，换 2.4 倍的 KV 容量和 2.4 倍的并发会话数。**
 
-对一个「长文档 RAG + 少量并发」的场景，这个交换是有吸引力的。所以第一阶段我们真的打算上 PP3。
+对一个「长文档 RAG + 少量并发」的场景，这个交换有吸引力，所以第一阶段我们真的打算上 PP3。
 
 ### 全图捕获会触发 Xid 31
 
@@ -122,15 +129,13 @@ vLLM 0.31 对 `qwen3_5_moe` 的 PP 路径，大概率只覆盖了「单块 prefi
 
 这也解释了为什么各种 mamba 缓存模式（align/none/all）都救不了：错不在缓存策略，在于「一次 prefill 被切成几块」这件事本身，在 PP 下没有被正确处理。
 
-## 顺带排除：TP+PP 也不要试
+## 排除的岔路
 
-很自然会想到「2 张卡 TP + 1 张卡 PP」的混合方案。不行，原因同上：**只要有 PP 维度，mamba 跨级 bug 就原样复现。** 换多少张卡、怎么切，都绕不过去。
+**TP+PP 混合不要试。** 很自然会想到「2 张卡 TP + 1 张卡 PP」。不行，原因同上：只要有 PP 维度，mamba 跨级 bug 就原样复现，换多少张卡、怎么切都绕不过去。
 
-同理，**PP + MTP 投机解码也不要开**。MTP 要求草稿 token 与主模型 token 严格对齐，与上面出问题的簿记逻辑同源，极可能撞同一类错误。等不切 token 序列的 TP4 再说。
+**PP + MTP 投机解码不要开。** MTP 要求草稿 token 与主模型 token 严格对齐，与上面出问题的簿记逻辑同源，极可能撞同一类错误。等不切 token 序列的 TP4 再评估。
 
-## 顺带评估：换个小模型行不行
-
-既然 35B 在 PP3 下不稳定，试过一个候选替代品（30B dense）：
+**换个小模型也不是解。** 试过一个 30B dense 候选：
 
 | 维度 | 结果 |
 |---|---|
@@ -138,13 +143,11 @@ vLLM 0.31 对 `qwen3_5_moe` 的 PP 路径，大概率只覆盖了「单块 prefi
 | 速度 | decode 53 tok/s、prefill ~1000 tok/s，分别约为 35B 的 1/3、1/10 |
 | PP3 稳定性 | **同样内核崩溃**（`triton_red_fused` illegal access） |
 
-dense 模型没有 MoE 的稀疏红利，速度和容量双输，质量还低 4.6 个点，PP3 下同样崩。出局。
+dense 模型没有 MoE 的稀疏红利，速度、容量、质量三输，PP3 下同样崩。出局。
 
 ## 最终判决：回归 TP2
 
 三种 PP 图配置、五种缓存组合、两个模型，全部失败。结论不是「再调调参数」，而是：**vLLM 0.31.0 对这套混合架构的 PP 路径是系统性损坏的，等上游修。**
-
-于是回到 TP2，把第三张卡的定位改成「专职跑检索管线」——这是三卡困境里唯一真实可用的解。
 
 定版参数：
 
@@ -165,16 +168,16 @@ vllm serve <model-path> \
 
 实测：**decode 133~159 tok/s、60K prompt 稳定通过、22 题盲评 95.5%、前缀缓存完整。**
 
-## 三张卡的正确用法
+## 第三张卡的正确用法
 
 被 PP3 折腾掉的时间，最后换来一个结论：**第三张卡不该给 LLM，该给检索管线。**
 
-| 用途 | 收益 |
+| 用途 | 结果 |
 |---|---|
 | PP3 给 LLM | decode −56%，换来一个会崩的引擎 |
 | 第三张卡给 MinerU + infinity | 检索从 44.6s → 0.12s，且与 LLM 完全隔离不抢显存 |
 
-后者是数量级的改善，前者是数量级的退步。
+后者是数量级的改善，前者是数量级的退步。检索管线的部署见[第三篇](/posts/mineru-infinity-rag-gpu/)。
 
 ## 留给上游的材料
 
@@ -182,7 +185,7 @@ vllm serve <model-path> \
 
 > `--pipeline-parallel-size 3` + qwen3_5 混合架构（GDN 线性注意力 + mrope）+ chunked prefill，任何 mamba-cache-mode 下，prompt 超过约 10K token 必崩。
 
-附五种配置的完整 traceback 和复现步骤。真心希望上游早点修——PP 对这种混合架构本来是很有价值的。
+附五种配置的完整 traceback 和复现步骤。
 
 ## 教训
 
@@ -192,8 +195,6 @@ vllm serve <model-path> \
 4. **同一个 bug 的排除项要记录**。摘 offload 不变、调 util 不变——这两条省掉了后面无数轮无效尝试。
 5. **换模型不一定是解**。如果引擎的某条路径是坏的，换模型可能只是换一种崩法。
 
-整体架构和其他排障记录见仓库：
-
-[github.com/wamudus/airgap-llm-serving-stack](https://github.com/wamudus/airgap-llm-serving-stack)
+仓库：[github.com/wamudus/airgap-llm-serving-stack](https://github.com/wamudus/airgap-llm-serving-stack)
 
 下一篇：[把检索管线从 CPU 挪到 GPU，44.6s → 0.12s](/posts/mineru-infinity-rag-gpu/)。

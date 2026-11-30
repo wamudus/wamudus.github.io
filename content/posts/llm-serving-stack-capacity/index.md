@@ -4,18 +4,17 @@ date: 2026-11-30T08:30:00+08:00
 draft: false
 categories: ["推理平台", "云原生"]
 tags: ["vllm", "k8s", "gpu", "kv-cache", "llm-serving"]
-description: "把 35B 级 MoE 模型和一条完整的 RAG 检索管线塞进单节点 3 张 16G 卡：容量怎么算、显存红线在哪、哪些坑是静默失效的。"
+series: ["单节点离线推理平台"]
+description: "目标是一台无外网机器上的选型问答。这一篇回答一个问题：3 张 16G 的卡，每个部分该怎么分，分完怎么验证没分错。"
 ---
 
-## 背景
+> 系列「单节点离线推理平台」之一。其余三篇：[并行策略](/posts/vllm-pp3-failure-log/) · [检索管线](/posts/mineru-infinity-rag-gpu/) · [钉卡与生命周期](/posts/gpu-pinning-blocking-restart/)。
 
-要在一台**无外网**的机器上跑一套产品选型知识库问答：文档进库，问一句话，模型基于规格书回答。
+## 目标与约束
 
-约束很硬：单节点、无外网、卡就三张 16G。所有组件必须能在离线环境里装、能开机自启、挂了能自己回来。
+目标：在一台**无外网**的机器上跑一套产品选型知识库问答——文档进库，问一句话，模型基于规格书回答。
 
-最后落地的结构是：vLLM 跑 35B 模型占两张卡，检索管线（PDF 解析 + 向量化 + 重排）占第三张，中间用 Kubernetes 编排、systemd 兜底生命周期。
-
-## 硬件与约束
+约束：
 
 | 项 | 值 |
 |---|---|
@@ -26,41 +25,29 @@ description: "把 35B 级 MoE 模型和一条完整的 RAG 检索管线塞进单
 | 推理引擎 | vLLM 0.31.0 |
 | 编排 | 单节点 Kubernetes（containerd） |
 
-两个约束决定了后面所有取舍：
+两个硬约束决定后面所有取舍：
 
-1. **三张卡不等于能用 TP3**。模型的 `num_key_value_heads = 2`，TP 必须能整除 KV head 数，`2 ÷ 3` 不是整数，TP3 直接起不来。能整除的只有 TP2 和 TP4。
+1. **三张卡不等于能用 TP3**。模型的 `num_key_value_heads = 2`，TP 必须整除 KV head 数，`2 ÷ 3` 不是整数，TP3 起不来。能整除的只有 TP2 和 TP4。
 2. **16G 单卡很紧**。35B 的 Int4 权重摊到两张卡是 11.3GB/卡，剩下不到 4GB 要装激活、CUDA Graph、通信缓冲和 KV 池。KV 池决定能同时服务多少上下文。
 
-所以「三张卡怎么吃满」这个问题，一开始就只有一个错误答案（PP3，后面单独一篇写它怎么死的）和一个正确答案（等第四张卡上 TP4）。生产环境最后定版是 **TP2 + 第三张卡专职跑检索**。
+所以结构只有一种合理分法：**TP2 占两张 x16 跑模型，第三张卡跑检索管线**。三张卡全给模型只剩 PP3 一条路，那条路走不通——完整的失败记录在[第二篇](/posts/vllm-pp3-failure-log/)。
 
 ## 整体结构
 
 ```text
-                  ┌─────────────────────────────────────────┐
-   PDF ──────────►│ MinerU 4.0.6        解析 PDF → Markdown  │  GPU1 (x4)
-                  │   ↓ 分片                                 │
-                  │ infinity (bge-m3)   嵌入 → 向量           │
-                  │ infinity (reranker) 重排                 │
-                  └─────────────────────────────────────────┘
-                                    │ top-k
-                                    ▼
-   提问 ──────────────────► vLLM 35B (:30800)  ◄── GPU0 + GPU2 (x16)
-                                    │
-                                    ▼
-                                 回答
+   PDF ──► MinerU 解析 ──► 分片 ──► infinity 嵌入/重排 ──► 向量库    GPU1 (x4)
+                                                           │ top-k
+   提问 ─────────────────► vLLM 35B (:30800) ◄────────────┘          GPU0+GPU2 (x16)
+                                 │
+                                 ▼
+                               回答
 ```
 
-三段分工不重叠，这点很重要：
+三段分工不重叠：MinerU 管「读得懂」（表格不被拍平），知识库插件管「怎么切、怎么调」，infinity 管「找得到」。每段怎么部署、为什么这样分，见[第三篇](/posts/mineru-infinity-rag-gpu/)。
 
-| 组件 | 职责 | 一句话 |
-|---|---|---|
-| MinerU | 解析（PDF → 文字） | 管「读得懂」，表格不再被拍平 |
-| 知识库插件 | 分片 + 编排 | 管「怎么切、怎么调」 |
-| infinity | 嵌入 + 重排 | 管「找得到」 |
+结构定了，剩下的问题只有一个：**这张卡上的每一 MB 花在哪。** 后面几节都是这笔账的明细。
 
-以前的瓶颈在第一段：用 `pdftotext` 解析，规格表被拍平成缩进文本，后面分片再细、嵌入模型再好也救不回来。**解析这一段做扎实，整条链才有意义。**
-
-## 容量核算：先算账，再调参
+## 容量核算：每一 MB 的归属
 
 几乎所有「模型能加载但一跑就崩」的问题，根因都是没人算这笔账。
 
@@ -84,17 +71,17 @@ KV tokens ≈ 可用 KV 显存 / 每 token KV 字节数
 
 > 关键认知：**「模型能加载」和「模型能干活」是两件事**。加载完还剩多少 KV 池，才决定它能服务多长的上下文、几路并发。
 
-## 为什么是 0.93，不是 0.95
+## 红线一：util 为什么是 0.93
 
-`--gpu-memory-utilization 0.95` 看起来只多要 2%，实际是把预算吃到一点余量都不剩：权重、profiling 激活、CUDA Graph、KV 池全部顶格分配，CUDA Graph 捕获完空闲可能只剩几十 MB。
+`--gpu-memory-utilization 0.95` 看起来只多要 2%，实际是把预算吃到一点余量都不剩：权重、profiling 激活、CUDA Graph、KV 池全部顶格，CUDA Graph 捕获完空闲可能只剩几十 MB。
 
-然后长 prefill 一来，GDN / linear-attention kernel 的**工作区**申请的显存不在 profiling 覆盖的形状内，直接 CUDA OOM，引擎进程死亡。
+然后长 prefill 一来，GDN / linear-attention kernel 的工作区申请显存不在 profiling 覆盖的形状内，直接 CUDA OOM，引擎进程死亡。
 
 参考环境的安全线是 **0.93**，余量约 300MB。
 
 > 调参纪律：**不要用短请求验证显存安全线**。0.95 在短问答上一切正常，只在长 prefill 时爆。至少跑一次 20K 以上的长请求再判断。
 
-## CUDA OOM 与 cgroup OOM 要分开看
+## 红线二：cgroup 限额和显存是两笔账
 
 启用进程内 CPU offload 后有一类经典误诊：
 
@@ -104,7 +91,7 @@ KV tokens ≈ 可用 KV 显存 / 每 token KV 字节数
 
 现象是 Pod 反复重启、日志停在加载阶段，很容易被当成显存问题去调 GPU 参数，越调越远。
 
-参考配置的账要这么算：
+参考配置的账：
 
 ```text
 limits.memory = 32GiB offload 池
@@ -113,11 +100,11 @@ limits.memory = 32GiB offload 池
               ≈ 72GiB
 ```
 
-**只改 offload 参数、不同步容器配额，启动期必然撞墙。**
+**只改 offload 参数、不同步容器配额，启动期必然撞墙。** 区分方法：CUDA OOM 看 GPU，cgroup OOM 看容器配额（`kubectl describe pod` 找 OOMKilled）。
 
-## KV 缓存方案：四条路，只有一条能用
+## 池子之外：KV 缓存的四条路线
 
-单机上想给 KV 做分层，试过四条路线：
+显存里的池子就这么多，想再扩只能往卡外放。四条路线的实测：
 
 | 路线 | 结果 | 结论 |
 |---|---|---|
@@ -126,46 +113,48 @@ limits.memory = 32GiB offload 池
 | vLLM 原生进程内 offload | 零外部组件、零 GPU 占用，与前缀缓存协同 | **采用** |
 | `--swap-space` | V1 已移除该参数 | 不可用 |
 
-结论：多副本/跨实例场景才值得引入共享 KV 层；单机双 16G 优先用原生 offload。引入任何第三方缓存组件之前，**先把整卡显存账重算一遍**——「功能打通」和「能和 vLLM 共存」是两个完全不同的验收标准。
+结论：多副本/跨实例场景才值得引入共享 KV 层；单机双 16G 优先用原生 offload。引入任何第三方缓存组件之前，**先把整卡显存账重算一遍**——「功能打通」和「能和 vLLM 共存」是两个不同的验收标准。
 
-另外记住进程内 offload 的边界：它随引擎重启清零，不解决跨重启持久化。
+进程内 offload 的边界：随引擎重启清零，不解决跨重启持久化。
 
-## 前缀缓存：block size 不是你以为的 16
+## 两个配套问题
 
-混合架构模型的 unified block size 是由架构推导出来的，参考实现是 **2096 tokens**，不是常见的 16/32。
+账算完还有两件事，不直接占显存，但决定账算出来能不能用。
 
-前缀缓存以整块为粒度，于是有个反直觉的结论：
+**前缀缓存的 block 不是 16。** 混合架构模型的 unified block size 由架构推导，参考实现是 **2096 tokens**。前缀缓存以整块为粒度：不足一块的前缀不可缓存，测试样本必须大于 2 个 block，中文 token 数不能按字符数估，以 `usage.prompt_tokens` 实测为准。所以当监控显示「缓存命中 0%」时，先检查样本够不够大，再怀疑功能坏了。合规的验证方法：构造共享前缀 > 2 个 block 的请求连发两次，看 `usage.prompt_tokens_details.cached_tokens`。参考结果：7141 token 前缀，第二次命中 6288（88%），延迟 1.7s → 0.3s。
 
-- 不足一个 block 的前缀**不可缓存**
-- 测试样本必须大于 2 个 block
-- 中文 token 数不能按字符数估，以 `usage.prompt_tokens` 实测为准
-
-所以当监控显示「缓存命中 0%」时，**先检查测试样本够不够大**，再怀疑功能坏了。合规的验证方法：
-
-1. 构造共享前缀 > 2 个 block 的请求
-2. 连续发两次
-3. 看 `usage.prompt_tokens_details.cached_tokens`
-4. 同时对比延迟变化
-
-参考结果：7141 token 前缀，第二次命中 6288 token（88%），延迟 1.7s → 0.3s。
-
-## 上下文压缩的静默失效
-
-长上下文场景要确认压缩逻辑**真的触发了**，有一个不报错的失效条件：
+**上下文压缩可能静默不触发。** 失效条件：
 
 ```text
 context_window − max_output − headroom < 0
 ```
 
-如果 headroom 默认值大于窗口余量，压缩永远不会触发，服务也不报错，只是在超长会话里慢慢变慢直到超时。
+headroom 默认值大于窗口余量时，压缩永远不触发，服务不报错，只在超长会话里变慢直到超时。参考配置：`contextWindow = 131072`、`thresholdRatio = 0.75`、`headroomTokens = 8192`，触发点约 98,304 tokens。不要只看配置文件写了什么，要在日志/指标里确认压缩事件真的发生。
 
-参考配置：`contextWindow = 131072`、`thresholdRatio = 0.75`、`headroomTokens = 8192`，触发点约 98,304 tokens。
+## 结果
 
-> 不要只看配置文件写了什么，要在日志/指标里确认压缩事件真的发生。
+定版配置：
 
-## 失败模式清单
+```bash
+vllm serve <model-path> \
+  --tensor-parallel-size 2 \
+  --max-model-len 196608 \
+  --max-num-seqs 3 \
+  --max-num-batched-tokens 16384 \
+  --gpu-memory-utilization 0.93 \
+  --kv-cache-dtype fp8 --enable-prefix-caching \
+  --compilation-config '{"cudagraph_mode": "piecewise"}' \
+  --language-model-only \
+  --enable-auto-tool-choice --tool-call-parser qwen3_coder \
+  --reasoning-parser qwen3 \
+  --trust-remote-code --host 0.0.0.0 --port 30800
+```
 
-这张表是这套系统里最省时间的资产：
+实测：decode 133~159 tok/s、60K prompt 稳定通过、22 题盲评 95.5%、前缀缓存完整命中。端到端 RAG 问答 0.89~1.18s。
+
+## 附：失败模式速查
+
+排障时按现象查这张表：
 
 | 现象 | 常见根因 | 优先检查 |
 |---|---|---|
@@ -176,19 +165,13 @@ context_window − max_output − headroom < 0
 | 重启后大量僵尸 Pod | device plugin 未就绪但 allocatable 已报 | 金丝雀准入、startup 顺序 |
 | 集群内域名不解析 | hostNetwork 未配 dnsPolicy | `ClusterFirstWithHostNet` |
 
-最后一行在 hostNetwork 场景特别常见：vLLM 直接用宿主机端口，但 Pod 的 DNS 策略默认变成 `Default`，集群内 Service 名就解析不了。
-
 ## 小结
 
-1. **先算账，再调参**：显存、内存、KV、并发一起算，别单看一项。
-2. **区分 CUDA OOM 与 cgroup OOM**：一个看 GPU，一个看容器配额。
-3. **不要用短请求验证长上下文**：问题只在长 prefill 出现。
-4. **缓存测试样本要大于 block**：否则「0% 命中」是正确行为。
-5. **第三方缓存先看显存账**：功能打通不等于能共存。
-6. **单节点也要有准入检查**：GPU 可分配 ≠ GPU 健康。
+1. **结构先于参数**：TP 能不能整除 KV head、每张卡剩多少显存，先算再调。
+2. **「能加载」不等于「能干活」**：验收看加载后剩余的 KV 池。
+3. **两条红线**：util 顶格会在长 prefill 爆；cgroup 限额要算上 offload 和 checkpoint。
+4. **缓存问题先核对粒度和口径**（block size、`cached_tokens`），再怀疑功能坏了。
 
-配套的部署 YAML、systemd 生命周期脚本和完整排障记录在仓库里：
+仓库：[github.com/wamudus/airgap-llm-serving-stack](https://github.com/wamudus/airgap-llm-serving-stack)
 
-[github.com/wamudus/airgap-llm-serving-stack](https://github.com/wamudus/airgap-llm-serving-stack)
-
-下一篇写三张卡带来的那个大坑：[PP3 的五种死法](/posts/vllm-pp3-failure-log/)。
+下一篇：[PP3 的五种死法——为什么三张卡不能都给模型](/posts/vllm-pp3-failure-log/)。

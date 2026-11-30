@@ -6,6 +6,7 @@ theme = 'PaperMod'
 [taxonomies]
   tag = 'tags'
   category = 'categories'
+  series = 'series'
   
 # 搜索配置 - 必须在 params 外面
 [outputs]
