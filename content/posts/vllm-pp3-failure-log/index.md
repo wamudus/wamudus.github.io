@@ -152,19 +152,30 @@ dense 模型没有 MoE 的稀疏红利，速度、容量、质量三输，PP3 �
 定版参数：
 
 ```bash
-vllm serve <model-path> \
+vllm serve /models/Qwen3.6-35B-A3B-AWQ \
   --tensor-parallel-size 2 \
+  --served-model-name qwen-35b-agent \
   --max-model-len 196608 \
-  --max-num-seqs 3 \
-  --max-num-batched-tokens 16384 \
+  --max-num-seqs 2 \
+  --max-num-batched-tokens 8192 \
+  --enable-chunked-prefill \
+  --enable-prefix-caching \
+  --mamba-cache-mode align \
+  --kv-cache-dtype fp8 \
+  --kv-transfer-config '{"kv_connector":"OffloadingConnector","kv_role":"kv_both","kv_connector_extra_config":{"spec_name":"TieringOffloadingSpec","cpu_bytes_to_use":34359738368,"blocks_per_chunk":1,"eviction_policy":"lru","secondary_tiers":[{"type":"fs","root_dir":"/kv_l2","n_read_threads":8,"n_write_threads":4}]}}' \
   --gpu-memory-utilization 0.93 \
-  --kv-cache-dtype fp8 --enable-prefix-caching \
-  --compilation-config '{"cudagraph_mode": "piecewise"}' \
   --language-model-only \
+  --enable-prompt-tokens-details \
+  --trust-remote-code \
   --enable-auto-tool-choice --tool-call-parser qwen3_coder \
   --reasoning-parser qwen3 \
-  --trust-remote-code --host 0.0.0.0 --port 30800
+  --port 8001
 ```
+
+两处和 PP3 时期不同、也最容易抄错的：
+
+1. **没有 `--compilation-config`，回到默认全图捕获**。Xid 31 是 PP3 全图才有的问题，TP2 不存在；回归 TP2 后这个妥协一并撤销，不要再把 piecewise 当成「生产必备」。
+2. **`--max-num-seqs 2`、`--max-num-batched-tokens 8192`**，不是 PP3 时代那套 3/16384——显存预算变了，批次和并发要跟着重算。
 
 实测：**decode 133~159 tok/s、60K prompt 稳定通过、22 题盲评 95.5%、前缀缓存完整。**
 

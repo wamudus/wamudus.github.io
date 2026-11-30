@@ -110,12 +110,12 @@ limits.memory = 32GiB offload 池
 |---|---|---|
 | LMCache MP（Operator + Engine CR + DaemonSet） | 功能打通，但 server 的 GPU staging 随使用增长到约 2.7GiB/卡 | 与 16GB 卡结构性冲突，拆除 |
 | LMCache 进程内连接器 | 混合 GDN 架构不兼容 | 放弃 |
-| vLLM 原生进程内 offload | 零外部组件、零 GPU 占用，与前缀缓存协同 | **采用** |
+| vLLM 原生 `OffloadingConnector`（Tiering：CPU + 文件系统） | 零外部组件、零 GPU 占用，与前缀缓存协同；生产用 32GiB CPU + `/kv_l2` 二级 | **采用** |
 | `--swap-space` | V1 已移除该参数 | 不可用 |
 
 结论：多副本/跨实例场景才值得引入共享 KV 层；单机双 16G 优先用原生 offload。引入任何第三方缓存组件之前，**先把整卡显存账重算一遍**——「功能打通」和「能和 vLLM 共存」是两个不同的验收标准。
 
-进程内 offload 的边界：随引擎重启清零，不解决跨重启持久化。
+分层 offload 的边界：元数据随引擎重启清零，重启后要重新填充才有效；文件系统那一层是缓存，不是跨重启的持久化索引。
 
 ## 两个配套问题
 
@@ -136,19 +136,33 @@ headroom 默认值大于窗口余量时，压缩永远不触发，服务不报�
 定版配置：
 
 ```bash
-vllm serve <model-path> \
+vllm serve /models/Qwen3.6-35B-A3B-AWQ \
   --tensor-parallel-size 2 \
+  --served-model-name qwen-35b-agent \
   --max-model-len 196608 \
-  --max-num-seqs 3 \
-  --max-num-batched-tokens 16384 \
+  --max-num-seqs 2 \
+  --max-num-batched-tokens 8192 \
+  --enable-chunked-prefill \
+  --enable-prefix-caching \
+  --mamba-cache-mode align \
+  --kv-cache-dtype fp8 \
+  --kv-transfer-config '{"kv_connector":"OffloadingConnector","kv_role":"kv_both","kv_connector_extra_config":{"spec_name":"TieringOffloadingSpec","cpu_bytes_to_use":34359738368,"blocks_per_chunk":1,"eviction_policy":"lru","secondary_tiers":[{"type":"fs","root_dir":"/kv_l2","n_read_threads":8,"n_write_threads":4}]}}' \
   --gpu-memory-utilization 0.93 \
-  --kv-cache-dtype fp8 --enable-prefix-caching \
-  --compilation-config '{"cudagraph_mode": "piecewise"}' \
   --language-model-only \
+  --enable-prompt-tokens-details \
+  --trust-remote-code \
   --enable-auto-tool-choice --tool-call-parser qwen3_coder \
   --reasoning-parser qwen3 \
-  --trust-remote-code --host 0.0.0.0 --port 30800
+  --port 8001
 ```
+
+几个容易抄错的地方：
+
+- **没有 `--compilation-config`**：TP2 用默认的全图捕获。PP3 时期为了躲 Xid 31 才降到 piecewise，那个妥协随 PP3 一起撤销了。
+- **端口是 8001**，集群外经 NodePort **30800**；把 30800 当容器端口写会起不来。
+- **`--mamba-cache-mode align`**：混合线性注意力模型的 mamba 状态要按块边界对齐。
+- **`--kv-transfer-config`** 是三级 KV：GPU 池 → 32GiB 进程内 CPU → 文件系统 `/kv_l2`（LRU 淘汰）。二级不是「可选」，是开着的。
+- **`--max-num-seqs 2` + `--max-num-batched-tokens 8192`**：和 TP2 的显存预算配套，PP3 时代那套 3/16384 的数字不能直接搬过来。
 
 实测：decode 133~159 tok/s、60K prompt 稳定通过、22 题盲评 95.5%、前缀缓存完整命中。端到端 RAG 问答 0.89~1.18s。
 
