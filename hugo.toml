@@ -12,7 +12,7 @@ theme = 'PaperMod'
   home = ["HTML", "RSS", "JSON"]
 
 [params]
-  description = '记录 homelab 基础设施搭建、K8s 排障与可观测性实践'
+  description = '记录本地推理平台、K8s 排障与 homelab 折腾'
   # 显示文章目录（TOC）
   ShowToc = true
   # 显示阅读时间

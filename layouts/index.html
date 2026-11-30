@@ -1,211 +1,61 @@
 {{ define "main" }}
 
 <style>
-.home-container {
-  max-width: 800px;
+.home-wrap {
+  max-width: 760px;
   margin: 0 auto;
-  padding: 2rem 1.5rem 4rem;
+  padding: 3rem 1.5rem 4rem;
 }
 
-/* Hero */
-.hero {
-  text-align: center;
-  padding: 2.5rem 0 2rem;
-}
-
-.avatar {
-  width: 72px;
-  height: 72px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: white;
-  font-size: 1.75rem;
-  font-weight: 700;
-  margin-bottom: 1rem;
-  user-select: none;
-}
-
-.hero-title {
-  font-size: 1.6rem;
-  font-weight: 700;
-  margin-bottom: 0.4rem;
-  color: var(--primary, #1a1a1a);
-}
-
-.hero-sub {
-  color: var(--secondary, #666);
-  font-size: 0.95rem;
-  margin-bottom: 1rem;
-}
-
-.badges {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: center;
-  flex-wrap: wrap;
-}
-
-.badge {
-  padding: 0.25rem 0.7rem;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 500;
-}
-
-.badge-gold {
-  background: #fef3c7;
-  color: #92400e;
-  border: 1px solid #fcd34d;
-}
-
-.badge-blue {
-  background: #dbeafe;
-  color: #1e40af;
-}
-
-.badge-gray {
-  background: #f3f4f6;
-  color: #4b5563;
-}
-
-/* Bio */
-.bio {
-  text-align: center;
-  color: var(--secondary, #666);
-  font-size: 0.92rem;
-  line-height: 1.7;
-  max-width: 520px;
-  margin: 0 auto 2.5rem;
-}
-
-/* Section */
-.section {
-  margin-bottom: 2rem;
-}
-
-.section-title {
-  font-size: 0.85rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--secondary, #888);
-  margin-bottom: 0.75rem;
-  padding-bottom: 0.4rem;
+.home-head {
+  margin-bottom: 2.2rem;
+  padding-bottom: 1.1rem;
   border-bottom: 1px solid var(--border, #eee);
 }
 
-/* Tech */
-.tech-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.tech-tag {
-  padding: 0.3rem 0.7rem;
-  background: var(--code-bg, #f8fafc);
-  border: 1px solid var(--border, #e2e8f0);
-  border-radius: 6px;
-  font-size: 0.82rem;
-  color: var(--secondary, #475569);
-  transition: all 0.15s;
-  cursor: default;
-}
-
-.tech-tag:hover {
-  border-color: #93c5fd;
-  color: #2563eb;
-}
-
-/* Project */
-.project-card {
-  background: var(--code-bg, #fafafa);
-  border: 1px solid var(--border, #eee);
-  border-radius: 10px;
-  padding: 1.1rem 1.25rem;
-  transition: all 0.2s;
-}
-
-.project-card:hover {
-  border-color: #d1d5db;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.04);
-}
-
-.project-header {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 0.4rem;
-}
-
-.project-icon {
-  width: 36px;
-  height: 36px;
-  background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: white;
-  font-size: 1.1rem;
-  flex-shrink: 0;
-}
-
-.project-title {
-  font-size: 1rem;
-  font-weight: 600;
+.home-title {
+  font-size: 1.45rem;
+  font-weight: 700;
+  margin: 0 0 0.5rem;
   color: var(--primary, #1a1a1a);
-  text-decoration: none;
+  letter-spacing: 0.01em;
 }
 
-.project-title:hover {
-  color: #2563eb;
-}
-
-.project-desc {
+.home-sub {
   color: var(--secondary, #666);
-  font-size: 0.88rem;
+  font-size: 0.9rem;
+  margin: 0;
   line-height: 1.6;
-  margin-bottom: 0.6rem;
 }
 
-.project-meta {
-  display: flex;
-  gap: 0.4rem;
-  flex-wrap: wrap;
+.post-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
-.project-meta span {
-  font-size: 0.72rem;
-  color: #6b7280;
-  background: #f3f4f6;
-  padding: 0.1rem 0.45rem;
-  border-radius: 4px;
-}
-
-/* Posts */
 .post-item {
-  padding: 0.85rem 0;
-  border-bottom: 1px solid var(--border, #f0f0f0);
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 1rem;
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--border, #f2f2f2);
 }
 
 .post-item:last-child {
   border-bottom: none;
 }
 
+.post-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+}
+
 .post-title {
-  font-size: 0.95rem;
+  font-size: 0.98rem;
   font-weight: 500;
   color: #2563eb;
   text-decoration: none;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .post-title:hover {
@@ -217,91 +67,63 @@
   color: #9ca3af;
   white-space: nowrap;
   flex-shrink: 0;
-  margin-top: 0.15rem;
 }
 
 .post-summary {
-  font-size: 0.82rem;
   color: #6b7280;
-  margin-top: 0.2rem;
-  line-height: 1.5;
+  font-size: 0.84rem;
+  line-height: 1.6;
+  margin: 0.35rem 0 0;
+}
+
+.home-foot {
+  margin-top: 2rem;
+  font-size: 0.86rem;
+  display: flex;
+  gap: 1.2rem;
+}
+
+.home-foot a {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.home-foot a:hover {
+  text-decoration: underline;
 }
 
 @media (max-width: 640px) {
-  .post-item {
-    flex-direction: column;
-    gap: 0.15rem;
-  }
+  .home-wrap { padding: 2rem 1.2rem 3rem; }
+  .post-row { flex-direction: column; gap: 0.1rem; }
 }
 </style>
 
-<div class="home-container">
+<div class="home-wrap">
 
-  <!-- Hero -->
-  <div class="hero">
-    <div class="avatar">W</div>
-    <h1 class="hero-title">wamudus</h1>
-    <p class="hero-sub">基础设施 / 云原生 / 可观测性</p>
-    <div class="badges">
-      <span class="badge badge-gold">RHCA ✓</span>
-      <span class="badge badge-blue">homelab</span>
-      <span class="badge badge-gray">云原生</span>
-    </div>
-  </div>
-
-  <!-- Bio -->
-  <p class="bio">
-    折腾 homelab 和云原生基础设施，偶尔写点踩坑记录。<br>
-    有 RHCA（RHEL 8 基础设施方向），正在往 K8s + 可观测性方向深入。
-  </p>
-
-  <!-- Tech Stack -->
-  <div class="section">
-    <div class="section-title">技术栈</div>
-    <div class="tech-tags">
-      <span class="tech-tag">RHEL</span>
-      <span class="tech-tag">Ansible / AAP</span>
-      <span class="tech-tag">Ceph</span>
-      <span class="tech-tag">K8s</span>
-      <span class="tech-tag">Prometheus</span>
-      <span class="tech-tag">Grafana</span>
-      <span class="tech-tag">Loki</span>
-      <span class="tech-tag">Docker / Podman</span>
-      <span class="tech-tag">HA Cluster</span>
-      <span class="tech-tag">Performance Tuning</span>
-    </div>
-  </div>
-
-  <!-- Featured Project -->
-  <div class="section">
-    <div class="section-title">项目</div>
-    <div class="project-card">
-      <div class="project-header">
-        <div class="project-icon">📡</div>
-        <a href="https://github.com/wamudus/node-observability-baseline" class="project-title" target="_blank" rel="noopener">node-observability-baseline</a>
-      </div>
-      <p class="project-desc">
-        基于 Docker Compose 的可观测基线，覆盖 Metrics + Logs + Alerting + Visualization，
-        预置 Node Exporter 和 Loki Dashboard，支持钉钉告警推送。
-      </p>
-      <div class="project-meta">
-        <span>Prometheus</span>
-        <span>Grafana</span>
-        <span>Loki</span>
-        <span>Alertmanager</span>
-      </div>
-    </div>
-  </div>
-
-  <!-- Recent Posts -->
-  <div class="section">
-    <div class="section-title">最近文章</div>
-    {{ range .Site.RegularPages.ByDate.Reverse | first 6 }}
-    <article class="post-item">
-      <a href="{{ .RelPermalink }}" class="post-title">{{ .Title }}</a>
-      <time class="post-date">{{ .Date.Format "2006-01-02" }}</time>
-    </article>
+  <header class="home-head">
+    <h1 class="home-title">{{ .Site.Title }}</h1>
+    {{ with .Site.Params.description }}
+    <p class="home-sub">{{ . }}</p>
     {{ end }}
+  </header>
+
+  <ul class="post-list">
+    {{ range where .Site.RegularPages "Section" "posts" }}
+    <li class="post-item">
+      <div class="post-row">
+        <a class="post-title" href="{{ .RelPermalink }}">{{ .Title }}</a>
+        <time class="post-date" datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "2006-01-02" }}</time>
+      </div>
+      {{ with .Summary }}
+      <p class="post-summary">{{ . | plainify | truncate 110 }}</p>
+      {{ end }}
+    </li>
+    {{ end }}
+  </ul>
+
+  <div class="home-foot">
+    <a href="{{ "/archives/" | relURL }}">全部文章 →</a>
+    <a href="{{ "/tags/" | relURL }}">标签</a>
   </div>
 
 </div>

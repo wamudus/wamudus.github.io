@@ -3,7 +3,7 @@ title: "K8s 折腾记录：Startup Probe 权限排障与 YAML 字段陷阱"
 date: 2026-04-13T09:22:00+08:00
 draft: false
 categories: ["Kubernetes"]
-tags: ["k8s", "cka", "troubleshooting"]
+tags: ["k8s", "kubelet", "troubleshooting"]
 description: "记录 K8s Startup Probe 权限排障过程，以及 restartPolicy 字段层级陷阱的发现"
 ---
 
