@@ -7,7 +7,7 @@ tags: ["vllm", "pipeline-parallel", "gpu", "moe", "troubleshooting"]
 description: "为了用上第三张卡上 PP3，换了五种 mamba 缓存与 CUDA Graph 组合，全部以引擎崩溃收场。记录每一次的边界和死法，以及为什么 TP+PP 也是死路。"
 ---
 
-## 起因：第三张卡就在那儿闲着
+## 起因：第三张卡的用途
 
 三张 16G 卡，模型 35B。直觉上「三张一起上」应该比「两张」强，至少 KV 池能大 50%。
 
@@ -23,7 +23,7 @@ vLLM 要求 tensor parallel size 必须整除 KV head 数
 
 能整除的只有 **TP2**（2÷2）和 **TP4**（等第四张卡）。三张卡想吃满，只剩 **PP3（pipeline parallel）** 一条路——PP 切的是层，不切 KV head。
 
-这是一个很典型的陷阱：**PP 看起来能绕开限制，实际上绕开了一个限制、踩进了三个新坑。**
+PP 绕开了 KV head 数量的限制，但引入了另一类问题。
 
 ## 阶段一：PP3 能跑，而且容量翻倍
 
@@ -106,7 +106,7 @@ the size of tensor b (795) at non-singleton dimension 0'
 - **0.88 / 0.93 显存利用率只改变 OOM 阈值，不改变死法**（不是显存不够）
 - 崩溃全部是「单个请求杀掉整个引擎」级别，没有一次是软降级
 
-eager 是唯一能撑到 23K 的配置，代价是 decode 从 159 掉到 15 tok/s——**十分之一的速度**，等于把 4080 跑成树莓派。
+eager 是唯一能撑到 23K 的配置，代价是 decode 从 159 掉到 15 tok/s，约为 TP2 的十分之一。
 
 ## 根因：为什么偏偏是这个模型
 

@@ -174,4 +174,4 @@ must not contain dots
 
 [github.com/wamudus/airgap-llm-serving-stack](https://github.com/wamudus/airgap-llm-serving-stack)
 
-下一篇：[GPU 钉卡与阻塞式重启——让单节点集群开机就能自己站起来](/posts/gpu-pinning-blocking-restart/)。
+下一篇：[GPU 钉卡与阻塞式重启：单节点集群的生命周期管理](/posts/gpu-pinning-blocking-restart/)。
