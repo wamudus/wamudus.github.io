@@ -182,3 +182,5 @@ journalctl -u platfrom -b
 6. **不要依赖 systemd 的自动重拉**：`Restart=always` 跳过 `ExecStop`，需要清理的服务用 `oneshot` 自己编排。
 
 完整脚本和单元文件在仓库：[github.com/wamudus/airgap-llm-serving-stack](https://github.com/wamudus/airgap-llm-serving-stack)
+
+下一篇：[把权重卸载到 CPU 值不值——四个档位的实测](/posts/weight-offload-on-16g/)。

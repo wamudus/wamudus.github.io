@@ -8,7 +8,7 @@ series: ["单节点离线推理平台"]
 description: "目标是一台无外网机器上的选型问答。这一篇回答一个问题：3 张 16G 的卡，每个部分该怎么分，分完怎么验证没分错。"
 ---
 
-> 系列「单节点离线推理平台」之一。其余三篇：[并行策略](/posts/vllm-pp3-failure-log/) · [检索管线](/posts/mineru-infinity-rag-gpu/) · [钉卡与生命周期](/posts/gpu-pinning-blocking-restart/)。
+> 系列「单节点离线推理平台」之一。其余四篇：[并行策略](/posts/vllm-pp3-failure-log/) · [检索管线](/posts/mineru-infinity-rag-gpu/) · [钉卡与生命周期](/posts/gpu-pinning-blocking-restart/) · [权重卸载实测](/posts/weight-offload-on-16g/)。
 
 ## 目标与约束
 
